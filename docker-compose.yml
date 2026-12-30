@@ -1,40 +1,26 @@
 # Menjalankan seluruh aplikasi:
-#   cp .env.example .env      (isi JWT_SECRET dan password database)
+#   cp .env.example .env      (isi JWT_SECRET dan kredensial PostgreSQL lokal)
+#   Pastikan PostgreSQL di komputer sudah aktif pada port 1000.
+#   Alias db mengarah ke komputer host. Compose tidak membuka port database.
 #   docker compose up -d --build
 #   docker compose exec backend npm run db:seed     # opsional: data demo
-# Buka http://localhost:8080
+# Buka http://localhost:5070
 #
 # Opsional:
 #   docker compose --profile ollama up -d           # AI lokal (Ollama) di dalam Docker
 #   docker compose --profile test run --rm backend-test   # jalankan test backend
 
-name: sci-talk
+name: app-mobile-chibi-room
 
 services:
-  db:
-    image: postgres:16-alpine
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?isi POSTGRES_PASSWORD di file .env}
-      POSTGRES_DB: ${POSTGRES_DB:-ai_chat}
-    volumes:
-      - db-data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-    # Tidak dipublikasikan ke host. Untuk akses dari host (mis. DBeaver), aktifkan:
-    # ports:
-    #   - "127.0.0.1:5432:5432"
-
   # Service AI (memanggil Ollama / Groq / Hugging Face). Tidak memakai database.
   aichat:
     build:
       context: ./backend-aichat
       target: runtime
     restart: unless-stopped
+    ports:
+      - "3575:3001"
     environment:
       PORT: 3001
       AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:-}
@@ -58,14 +44,16 @@ services:
       context: ./backend-core
       target: runtime
     restart: unless-stopped
+    extra_hosts:
+      - "db:host-gateway"
+    ports:
+      - "3570:3000"
     depends_on:
-      db:
-        condition: service_healthy
       aichat:
         condition: service_healthy
     environment:
       PORT: 3000
-      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-ai_chat}?schema=public
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@db:1000/${POSTGRES_DB:-ai_chat}?schema=public
       JWT_SECRET: ${JWT_SECRET:?isi JWT_SECRET di file .env}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-7d}
       # Frontend dan API satu origin lewat Nginx, jadi CORS tidak diperlukan.
@@ -86,7 +74,7 @@ services:
       BACKEND_HOST: backend
       BACKEND_PORT: 3000
     ports:
-      - "${WEB_PORT:-8080}:80"
+      - "${WEB_PORT:-5070}:80"
 
   # --- Opsional: AI lokal di dalam Docker -----------------------------------
   ollama:
@@ -104,14 +92,12 @@ services:
     build:
       context: ./backend-core
       target: test
-    depends_on:
-      db:
-        condition: service_healthy
+    extra_hosts:
+      - "db:host-gateway"
     environment:
       # Test memakai database <nama>_test yang dibuat dan dimigrasi otomatis.
-      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-ai_chat}?schema=public
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@db:1000/${POSTGRES_DB:-ai_chat}?schema=public
       JWT_SECRET: test_secret
 
 volumes:
-  db-data:
   ollama-data:
